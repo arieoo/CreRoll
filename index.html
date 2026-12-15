@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CreRoll — Credit Roll &amp; MOE Studio</title>
+<link rel="stylesheet" href="fonts/fonts.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-dot"></span>
+    <div>
+      <h1>CreRoll Studio</h1>
+      <p>Credit Roll &amp; MOE (Main on End) Builder · Premiere Pro &amp; After Effects Ready</p>
+    </div>
+  </div>
+  <div class="mode-switch" role="tablist" aria-label="Mode Kredit">
+    <button class="mode-btn active" data-mode="roll" title="End-credit bergulir vertikal (scroll)">Credit Roll</button>
+    <button class="mode-btn" data-mode="moe" title="Main on End — kartu kredit tampil satu per satu (fade in/out)">MOE</button>
+    <button class="mode-btn" data-mode="both" title="Kartu MOE tampil lebih dulu, dilanjutkan Credit Roll bergulir">MOE + Roll</button>
+  </div>
+  <div class="top-actions">
+    <button id="btnExportJSX" class="btn btn-gold" title="Download script After Effects (.jsx) yang 100% editable untuk Dynamic Link ke Premiere Pro">Export AE (.jsx)</button>
+    <button id="btnExportPNG" class="btn btn-secondary" title="Download potongan PNG high-res (atau per kartu untuk MOE) untuk Premiere Pro">Export PNG Slices</button>
+    <button id="btnExportWebM" class="btn btn-secondary" title="Rekam preview video WebM langsung dari browser">Export Video (.webm)</button>
+  </div>
+</header>
+
+<main class="workspace">
+  <!-- Panel Kiri: Data & Kontrol -->
+  <aside class="sidebar">
+    <div class="tabs">
+      <button class="tab active" data-tab="data">Data Kredit</button>
+      <button class="tab" data-tab="style">Tipografi &amp; Warna</button>
+      <button class="tab" data-tab="video">Video &amp; Gerak</button>
+    </div>
+
+    <!-- TAB 1: DATA -->
+    <section class="tab-panel active" id="tab-data">
+      <div class="panel-toolbar">
+        <label class="btn btn-small btn-secondary file-btn">
+          Import CSV / TSV
+          <input type="file" id="fileInput" accept=".csv,.tsv,.txt" hidden>
+        </label>
+        <button id="btnExportCSV" class="btn btn-small btn-ghost">Simpan CSV</button>
+        <button id="btnResetDefault" class="btn btn-small btn-ghost">Reset Contoh</button>
+      </div>
+      <p class="hint" id="dataHint">
+        Format per baris (pisahkan dengan <code>Tab</code> atau <code>|</code>):<br>
+        <code>Format Tampil | Jabatan / Peran | Nama</code><br>
+        Format Roll: <b>Kartu tengah</b>, <b>Judul seksi</b>, <b>Sub-judul</b>, <b>Jabatan + nama</b>, <b>Dua kolom</b>, <b>Daftar nama</b>, <b>Teks tengah</b>, <b>Judul film</b>.<br>
+        Format MOE: <b>Kartu MOE</b> (jabatan sama otomatis digabung 1 kartu), <b>Judul film</b>, <b>Teks tengah</b>.<br>
+        Gunakan <code>\n</code> untuk ganti baris.
+      </p>
+      <textarea id="dataEditor" spellcheck="false"></textarea>
+      <div class="data-status">
+        <span id="rowCount">0 baris</span>
+        <span class="muted">Edit langsung → preview update otomatis</span>
+      </div>
+    </section>
+
+    <!-- TAB 2: TIPOGRAFI & WARNA -->
+    <section class="tab-panel" id="tab-style">
+      <div class="group">
+        <h3>Warna</h3>
+        <div class="color-grid">
+          <label class="color-item">
+            <span>Background</span>
+            <div class="color-input-wrap">
+              <input type="color" id="colBg" value="#000000">
+              <input type="text" id="colBgHex" value="#000000" maxlength="7">
+            </div>
+          </label>
+          <label class="color-item">
+            <span>Judul Seksi</span>
+            <div class="color-input-wrap">
+              <input type="color" id="colSection" value="#CCB58A">
+              <input type="text" id="colSectionHex" value="#CCB58A" maxlength="7">
+            </div>
+          </label>
+          <label class="color-item">
+            <span>Jabatan &amp; Sub-judul</span>
+            <div class="color-input-wrap">
+              <input type="color" id="colMuted" value="#9E9E9E">
+              <input type="text" id="colMutedHex" value="#9E9E9E" maxlength="7">
+            </div>
+          </label>
+          <label class="color-item">
+            <span>Nama &amp; Judul Penutup</span>
+            <div class="color-input-wrap">
+              <input type="color" id="colName" value="#F5F5F0">
+              <input type="text" id="colNameHex" value="#F5F5F0" maxlength="7">
+            </div>
+          </label>
+        </div>
+        <label class="check-row">
+          <input type="checkbox" id="chkTransparentPng">
+          <span>Export PNG dengan background transparan (Alpha)</span>
+        </label>
+      </div>
+
+      <div class="group">
+        <h3>Font</h3>
+        <div class="field-row">
+          <label>Font Jabatan &amp; Judul Seksi
+            <select id="fontSans">
+              <option value="Montserrat" selected>Montserrat (Lokal)</option>
+              <option value="Segoe UI">Segoe UI (Sistem)</option>
+              <option value="Arial">Arial (Sistem)</option>
+            </select>
+          </label>
+          <label>Font Nama &amp; Judul Film
+            <select id="fontSerif">
+              <option value="Crimson Text" selected>Crimson Text (Lokal)</option>
+              <option value="Georgia">Georgia (Sistem)</option>
+              <option value="Times New Roman">Times New Roman (Sistem)</option>
+            </select>
+          </label>
+        </div>
+      </div>
+
+      <div class="group">
+        <h3>Ukuran &amp; Spasi (Skala 1080p, otomatis ×2 untuk 4K)</h3>
+        <div class="slider-row">
+          <label>Judul Seksi <span id="valSizeSection">26 px</span></label>
+          <input type="range" id="sizeSection" min="18" max="44" value="26">
+        </div>
+        <div class="slider-row">
+          <label>Jabatan (2 Kolom) <span id="valSizeRole">20 px</span></label>
+          <input type="range" id="sizeRole" min="14" max="32" value="20">
+        </div>
+        <div class="slider-row">
+          <label>Nama (2 Kolom) <span id="valSizeName">35 px</span></label>
+          <input type="range" id="sizeName" min="22" max="54" value="35">
+        </div>
+        <div class="slider-row">
+          <label>Nama Kartu Utama / MOE <span id="valSizeCard">50 px</span></label>
+          <input type="range" id="sizeCard" min="32" max="76" value="50">
+        </div>
+        <div class="slider-row">
+          <label>Judul Film <span id="valSizeTitle">110 px</span></label>
+          <input type="range" id="sizeTitle" min="60" max="160" value="110">
+        </div>
+        <div class="slider-row">
+          <label>Jarak Tengah 2 Kolom (±) <span id="valGapCenter">28 px</span></label>
+          <input type="range" id="gapCenter" min="12" max="72" value="28">
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: VIDEO & GERAK -->
+    <section class="tab-panel" id="tab-video">
+      <div class="group">
+        <h3>Spesifikasi Output</h3>
+        <div class="field-row">
+          <label>Resolusi Export
+            <select id="exportRes">
+              <option value="2" selected>4K UHD (3840×2160)</option>
+              <option value="1">Full HD (1920×1080)</option>
+            </select>
+          </label>
+          <label>Frame Rate (FPS)
+            <select id="videoFps">
+              <option value="24" selected>24 fps (Bioskop)</option>
+              <option value="25">25 fps (PAL)</option>
+              <option value="30">30 fps (Web / TV)</option>
+              <option value="60">60 fps</option>
+            </select>
+          </label>
+        </div>
+      </div>
+
+      <div class="group hidden" id="groupMoeSettings">
+        <h3>Pengaturan MOE (Main on End)</h3>
+        <div class="slider-row">
+          <label>Fade In Kartu <span id="valMoeFadeIn">0.75 detik</span></label>
+          <input type="range" id="moeFadeIn" min="0" max="3" step="0.25" value="0.75">
+        </div>
+        <div class="slider-row">
+          <label>Tahan Kartu (Hold) <span id="valMoeHold">2.5 detik</span></label>
+          <input type="range" id="moeHold" min="0.5" max="8" step="0.25" value="2.5">
+        </div>
+        <div class="slider-row">
+          <label>Fade Out Kartu <span id="valMoeFadeOut">0.75 detik</span></label>
+          <input type="range" id="moeFadeOut" min="0" max="3" step="0.25" value="0.75">
+        </div>
+        <div class="slider-row">
+          <label>Jeda Hitam Antar Kartu <span id="valMoeGap">0.5 detik</span></label>
+          <input type="range" id="moeGap" min="0" max="3" step="0.25" value="0.5">
+        </div>
+        <div class="slider-row hidden" id="rowMoeToRollGap">
+          <label>Jeda MOE ke Credit Roll <span id="valMoeToRollGap">1.0 detik</span></label>
+          <input type="range" id="moeToRollGap" min="0" max="4" step="0.25" value="1.0">
+        </div>
+        <div class="field-row single">
+          <label>Animasi Kartu MOE
+            <select id="moeAnim">
+              <option value="fade" selected>Fade Halus (Standar Bioskop)</option>
+              <option value="zoom">Fade + Slow Zoom (100% → 103%)</option>
+            </select>
+          </label>
+        </div>
+      </div>
+
+      <div class="group" id="groupRollSettings">
+        <h3>Kecepatan &amp; Penutup Roll (Anti-Flicker)</h3>
+        <div class="slider-row">
+          <label>Kecepatan Scroll (1080p) <span id="valPxPerFrame">5 px/frame (120 px/s)</span></label>
+          <input type="range" id="pxPerFrame" min="2" max="10" step="1" value="5">
+        </div>
+        <p class="hint">Nilai selalu bilangan bulat per frame agar teks tidak bergetar (*judder/flicker*). Di 4K otomatis ×2.</p>
+
+        <div class="slider-row">
+          <label>Tahan Judul Penutup <span id="valHoldEnd">3.0 detik</span></label>
+          <input type="range" id="holdEnd" min="0" max="8" step="0.5" value="3">
+        </div>
+        <div class="slider-row">
+          <label>Fade Out Penutup <span id="valFadeEnd">1.5 detik</span></label>
+          <input type="range" id="fadeEnd" min="0" max="4" step="0.5" value="1.5">
+        </div>
+      </div>
+
+      <div class="group">
+        <h3>Panduan Monitor</h3>
+        <label class="check-row">
+          <input type="checkbox" id="chkSafeGuides">
+          <span>Tampilkan Action Safe (90%) &amp; Title Safe (80%)</span>
+        </label>
+        <label class="check-row">
+          <input type="checkbox" id="chkCenterLine">
+          <span>Tampilkan garis tengah vertikal</span>
+        </label>
+      </div>
+    </section>
+  </aside>
+
+  <!-- Panel Kanan: Preview Monitor -->
+  <section class="stage-area">
+    <div class="stage-header">
+      <div class="badges">
+        <span class="badge badge-mode" id="badgeMode">Mode: Credit Roll</span>
+        <span class="badge" id="badgeRes">3840×2160 · 24 fps</span>
+        <span class="badge" id="badgeSpeed">10 px/frame (4K)</span>
+        <span class="badge badge-gold" id="badgeDuration">Durasi: 00:00</span>
+      </div>
+      <div class="quick-jump">
+        <label id="lblJump">Lompat ke Seksi:</label>
+        <select id="sectionJump"></select>
+      </div>
+    </div>
+
+    <div class="canvas-wrap">
+      <canvas id="previewCanvas" width="1920" height="1080"></canvas>
+    </div>
+
+    <div class="transport">
+      <div class="transport-btns">
+        <button id="btnPlay" class="btn btn-gold">▶ Play</button>
+        <button id="btnStepBack" class="btn btn-icon" title="Mundur 1 frame">◀</button>
+        <button id="btnStepFwd" class="btn btn-icon" title="Maju 1 frame">▶</button>
+        <button id="btnResetTime" class="btn btn-ghost btn-small">⟲ 00:00</button>
+      </div>
+      <input type="range" id="scrubber" min="0" max="100" step="1" value="0">
+      <div class="timecode" id="timecode">00:00:00 / 00:00:00</div>
+    </div>
+
+    <div id="exportProgress" class="export-progress hidden">
+      <span id="exportProgressText">Memproses...</span>
+      <div class="progress-track"><div id="exportProgressBar" class="progress-bar"></div></div>
+    </div>
+  </section>
+</main>
+
+<script src="default-data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
