@@ -16,16 +16,18 @@
     'Daftar nama':    { fields: 'name', namePh: 'Nama / Organisasi' },
     'Teks tengah':    { fields: 'name', namePh: 'Teks tengah (pakai \\n untuk baris baru)' },
     'Judul film':     { fields: 'role', rolePh: 'Judul Film', accent: 'accent-title' },
+    'Logo':           { fields: 'logo', accent: 'accent-logo' },
+    'Logo sejajar':   { fields: 'logo', accent: 'accent-logo' },
   };
 
   function getFormatOrder(mode) {
     if (mode === 'moe') {
-      return ['Kartu MOE', 'Judul film', 'Teks tengah', 'Judul seksi', 'Daftar nama'];
+      return ['Kartu MOE', 'Logo', 'Logo sejajar', 'Judul film', 'Teks tengah', 'Judul seksi', 'Daftar nama'];
     }
     if (mode === 'both') {
-      return ['Kartu MOE', 'Judul seksi', 'Dua kolom', 'Kartu tengah', 'Sub-judul', 'Jabatan + nama', 'Daftar nama', 'Teks tengah', 'Judul film'];
+      return ['Kartu MOE', 'Logo', 'Logo sejajar', 'Judul seksi', 'Dua kolom', 'Kartu tengah', 'Sub-judul', 'Jabatan + nama', 'Daftar nama', 'Teks tengah', 'Judul film'];
     }
-    return ['Dua kolom', 'Judul seksi', 'Sub-judul', 'Kartu tengah', 'Jabatan + nama', 'Daftar nama', 'Teks tengah', 'Judul film'];
+    return ['Dua kolom', 'Judul seksi', 'Sub-judul', 'Kartu tengah', 'Jabatan + nama', 'Daftar nama', 'Teks tengah', 'Logo', 'Logo sejajar', 'Judul film'];
   }
 
   // ---- State ----
@@ -33,6 +35,8 @@
     mode: 'roll', // 'roll' | 'moe' | 'both'
     editorView: 'visual', // 'visual' | 'text'
     rows: [],
+    logos: {}, // id -> { id, name, dataUrl, img, w, h, whiteCanvas }
+    pendingLogoRowIdx: -1,
     modeTextCache: {
       roll: null,
       moe: null,
@@ -95,11 +99,130 @@
   const $ = id => document.getElementById(id);
   const dataEditor = $('dataEditor');
   const visualRowsEl = $('visualRows');
+  const logoFileInput = $('logoFileInput');
   const saveStatusEl = $('saveStatus');
   const scrubber = $('scrubber');
   const timecodeEl = $('timecode');
   const btnPlay = $('btnPlay');
   const sectionJump = $('sectionJump');
+
+  // ---- Logo Helpers ----
+  function isLogoRowType(type) {
+    return type === 'Logo' || type === 'Logo sejajar';
+  }
+
+  function parseLogoSpec(str, fallbackH = 140) {
+    const res = { id: '', height: fallbackH, mono: false };
+    if (!str) return res;
+    const parts = String(str).split(';');
+    for (const p of parts) {
+      const [k, v] = p.split('=');
+      if (!k || v === undefined) continue;
+      const key = k.trim();
+      const val = v.trim();
+      if (key === 'id') res.id = val;
+      else if (key === 'h') res.height = Math.max(40, Math.min(600, parseInt(val, 10) || fallbackH));
+      else if (key === 'mono') res.mono = val === '1' || val === 'true';
+    }
+    return res;
+  }
+
+  function formatLogoSpec({ id, height, mono }) {
+    return `id=${id || ''};h=${Math.round(height || 140)};mono=${mono ? 1 : 0}`;
+  }
+
+  function buildWhiteCanvas(img) {
+    const iw = img.naturalWidth || 400;
+    const ih = img.naturalHeight || 200;
+    const c = document.createElement('canvas');
+    c.width = iw;
+    c.height = ih;
+    const g = c.getContext('2d');
+    g.drawImage(img, 0, 0, iw, ih);
+    g.globalCompositeOperation = 'source-in';
+    g.fillStyle = '#FFFFFF';
+    g.fillRect(0, 0, iw, ih);
+    return c;
+  }
+
+  function logoToPngBase64(entry) {
+    if (!entry || !entry.img) return '';
+    const iw = entry.w || entry.img.naturalWidth || 400;
+    const ih = entry.h || entry.img.naturalHeight || 200;
+    const c = document.createElement('canvas');
+    c.width = iw;
+    c.height = ih;
+    const g = c.getContext('2d');
+    g.drawImage(entry.img, 0, 0, iw, ih);
+    return c.toDataURL('image/png').replace(/^data:image\/png;base64,/, '');
+  }
+
+  function registerLogo(id, name, dataUrl, onReady) {
+    const img = new Image();
+    img.onload = () => {
+      const w = img.naturalWidth || 400;
+      const h = img.naturalHeight || 200;
+      let whiteCanvas = null;
+      try { whiteCanvas = buildWhiteCanvas(img); } catch (e) {}
+      state.logos[id] = { id, name, dataUrl, img, w, h, whiteCanvas };
+      if (onReady) onReady();
+      else {
+        renderVisualRows();
+        recompute();
+      }
+    };
+    img.src = dataUrl;
+  }
+
+  function computeLogoRowBoxes(specs) {
+    const gap = 72;
+    const rawBoxes = specs.map(spec => {
+      const entry = spec.id ? state.logos[spec.id] : null;
+      const aspect = entry && entry.h ? (entry.w / entry.h) : 2.2;
+      const h = spec.height || 140;
+      const w = Math.round(h * aspect);
+      return { spec, entry, w, h };
+    });
+    const totalW = rawBoxes.reduce((acc, b) => acc + b.w, 0) + gap * Math.max(0, rawBoxes.length - 1);
+    const maxRowW = 1520; // Title Safe 80%
+    const fitScale = totalW > maxRowW ? (maxRowW / totalW) : 1;
+    const scaledGap = gap * fitScale;
+    const finalTotalW = rawBoxes.reduce((acc, b) => acc + b.w * fitScale, 0) + scaledGap * Math.max(0, rawBoxes.length - 1);
+
+    let cx = W / 2 - finalTotalW / 2;
+    let maxH = 0;
+    const boxes = rawBoxes.map(b => {
+      const bw = Math.round(b.w * fitScale);
+      const bh = Math.round(b.h * fitScale);
+      const x = cx + bw / 2;
+      cx += bw + scaledGap;
+      if (bh > maxH) maxH = bh;
+      return { spec: b.spec, entry: b.entry, w: bw, h: bh, x };
+    });
+    return { boxes, maxH: Math.max(60, maxH) };
+  }
+
+  function drawLogoBox(g, box, centerY) {
+    const left = box.x - box.w / 2;
+    const top = centerY - box.h / 2;
+    if (box.entry && box.entry.img) {
+      const src = (box.spec.mono && box.entry.whiteCanvas) ? box.entry.whiteCanvas : box.entry.img;
+      g.drawImage(src, left, top, box.w, box.h);
+    } else {
+      g.save();
+      g.strokeStyle = 'rgba(204, 181, 138, 0.55)';
+      g.lineWidth = 2;
+      g.setLineDash([8, 6]);
+      g.strokeRect(left, top, box.w, box.h);
+      g.setLineDash([]);
+      g.font = `700 22px "${state.fonts.sans}", sans-serif`;
+      g.fillStyle = 'rgba(204, 181, 138, 0.7)';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText(box.spec.label ? `[ ${box.spec.label} ]` : '[ LOGO ]', box.x, centerY);
+      g.restore();
+    }
+  }
 
   // ---- Persistence (localStorage Auto-Save) ----
   let saveTimer = null;
@@ -109,10 +232,15 @@
     saveTimer = setTimeout(() => {
       try {
         state.modeTextCache[state.mode] = rowsToEditorText(state.rows);
+        const savedLogos = {};
+        Object.keys(state.logos).forEach(k => {
+          savedLogos[k] = { name: state.logos[k].name, dataUrl: state.logos[k].dataUrl };
+        });
         const payload = {
           mode: state.mode,
           editorView: state.editorView,
           modeTextCache: state.modeTextCache,
+          logos: savedLogos,
           fps: state.fps,
           pxPerFrame: state.pxPerFrame,
           exportScale: state.exportScale,
@@ -124,8 +252,14 @@
           sizes: state.sizes,
           transparentPng: state.transparentPng,
         };
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
-        if (saveStatusEl) saveStatusEl.textContent = 'Tersimpan otomatis';
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+          if (saveStatusEl) saveStatusEl.textContent = 'Tersimpan otomatis';
+        } catch (quotaErr) {
+          delete payload.logos;
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+          if (saveStatusEl) saveStatusEl.textContent = 'Tersimpan (logo terlalu besar utk cache)';
+        }
       } catch (e) {
         if (saveStatusEl) saveStatusEl.textContent = 'Auto-save nonaktif';
       }
@@ -156,6 +290,12 @@
       if (d.fonts) Object.assign(state.fonts, d.fonts);
       if (d.sizes) Object.assign(state.sizes, d.sizes);
       if (typeof d.transparentPng === 'boolean') state.transparentPng = d.transparentPng;
+      if (d.logos && typeof d.logos === 'object') {
+        Object.keys(d.logos).forEach(id => {
+          const item = d.logos[id];
+          if (item && item.dataUrl) registerLogo(id, item.name || 'logo.png', item.dataUrl);
+        });
+      }
       return true;
     } catch (e) {
       return false;
@@ -233,7 +373,14 @@
         const nextMeta = FORMAT_META[nextType] || { fields: 'both' };
         let rVal = state.rows[idx][1] || '';
         let nVal = state.rows[idx][2] || '';
-        if (nextMeta.fields === 'role' && !rVal && nVal) { rVal = nVal; nVal = ''; }
+        if (nextMeta.fields === 'logo' && prevMeta.fields !== 'logo') {
+          const defH = nextType === 'Logo sejajar' ? 110 : (state.mode === 'moe' ? 200 : 140);
+          rVal = formatLogoSpec({ id: '', height: defH, mono: false });
+          nVal = '';
+        } else if (prevMeta.fields === 'logo' && nextMeta.fields !== 'logo') {
+          rVal = '';
+          nVal = '';
+        } else if (nextMeta.fields === 'role' && !rVal && nVal) { rVal = nVal; nVal = ''; }
         else if (nextMeta.fields === 'name' && !nVal && rVal) { nVal = rVal; rVal = ''; }
         else if (prevMeta.fields === 'role' && nextMeta.fields === 'name' && !nVal) { nVal = rVal; rVal = ''; }
         state.rows[idx] = [nextType, rVal, nVal];
@@ -274,9 +421,12 @@
       }));
       acts.appendChild(mkAct('+', 'Sisipkan baris di bawah', '', () => {
         const inheritType = state.rows[idx][0];
-        const inheritRole = (inheritType === 'Kartu MOE' || inheritType === 'Kartu tengah' || inheritType === 'Dua kolom')
-          ? '' : '';
-        state.rows.splice(idx + 1, 0, [inheritType, inheritRole, '']);
+        if (isLogoRowType(inheritType)) {
+          const defH = inheritType === 'Logo sejajar' ? 110 : (state.mode === 'moe' ? 200 : 140);
+          state.rows.splice(idx + 1, 0, [inheritType, formatLogoSpec({ id: '', height: defH, mono: false }), '']);
+        } else {
+          state.rows.splice(idx + 1, 0, [inheritType, '', '']);
+        }
         dataEditor.value = rowsToEditorText(state.rows);
         renderVisualRows(idx + 1);
         recompute();
@@ -294,44 +444,129 @@
       top.appendChild(sel);
       top.appendChild(acts);
 
-      const fields = document.createElement('div');
-      fields.className = 'row-fields' + (meta.fields !== 'both' ? ' single' : '');
-
       let focusTarget = null;
-      if (meta.fields === 'both' || meta.fields === 'role') {
-        const inpRole = document.createElement('input');
-        inpRole.type = 'text';
-        inpRole.className = 'row-input';
-        inpRole.placeholder = meta.rolePh || 'Jabatan / Peran';
-        inpRole.value = String(role || '').replace(/\n/g, '\\n');
-        inpRole.addEventListener('input', () => {
-          state.rows[idx][1] = inpRole.value.replace(/\\n/g, '\n');
+      if (meta.fields === 'logo') {
+        const defH = type === 'Logo sejajar' ? 110 : (state.mode === 'moe' ? 200 : 140);
+        const spec = parseLogoSpec(role, defH);
+        const entry = spec.id ? state.logos[spec.id] : null;
+
+        const box = document.createElement('div');
+        box.className = 'logo-controls';
+
+        const thumb = document.createElement('div');
+        thumb.className = 'logo-thumb';
+        if (entry && entry.dataUrl) {
+          const im = document.createElement('img');
+          im.src = entry.dataUrl;
+          if (spec.mono) im.className = 'mono-preview';
+          thumb.appendChild(im);
+        } else {
+          const sp = document.createElement('span');
+          sp.className = 'logo-thumb-empty';
+          sp.textContent = 'LOGO';
+          thumb.appendChild(sp);
+        }
+
+        const btnUp = document.createElement('button');
+        btnUp.type = 'button';
+        btnUp.className = 'btn btn-small btn-secondary';
+        btnUp.textContent = entry ? 'Ganti' : 'Upload Logo';
+        btnUp.addEventListener('click', () => {
+          state.pendingLogoRowIdx = idx;
+          logoFileInput.click();
+        });
+
+        const fname = document.createElement('span');
+        fname.className = 'logo-fname';
+        fname.title = entry ? entry.name : (name || 'Belum ada gambar');
+        fname.textContent = entry ? entry.name : (name || 'Pilih PNG/SVG');
+
+        const sizeWrap = document.createElement('label');
+        sizeWrap.className = 'logo-size-wrap';
+        sizeWrap.title = 'Tinggi logo (px @ 1080p, otomatis ×2 di 4K)';
+        sizeWrap.textContent = 'T:';
+        const sizeInp = document.createElement('input');
+        sizeInp.type = 'number';
+        sizeInp.className = 'logo-size-input';
+        sizeInp.min = '40';
+        sizeInp.max = '600';
+        sizeInp.step = '10';
+        sizeInp.value = String(spec.height);
+        sizeInp.addEventListener('input', () => {
+          const hVal = Math.max(40, Math.min(600, parseInt(sizeInp.value, 10) || defH));
+          state.rows[idx][1] = formatLogoSpec({ id: spec.id, height: hVal, mono: spec.mono });
+          spec.height = hVal;
           dataEditor.value = rowsToEditorText(state.rows);
           recompute();
           scheduleSave();
         });
-        fields.appendChild(inpRole);
-        focusTarget = inpRole;
-      }
+        sizeWrap.appendChild(sizeInp);
 
-      if (meta.fields === 'both' || meta.fields === 'name') {
-        const inpName = document.createElement('input');
-        inpName.type = 'text';
-        inpName.className = 'row-input';
-        inpName.placeholder = meta.namePh || 'Nama';
-        inpName.value = String(name || '').replace(/\n/g, '\\n');
-        inpName.addEventListener('input', () => {
-          state.rows[idx][2] = inpName.value.replace(/\\n/g, '\n');
+        const monoLbl = document.createElement('label');
+        monoLbl.className = 'logo-mono-lbl';
+        monoLbl.title = 'Ubah logo menjadi putih monokrom (terbaik untuk PNG/SVG transparan)';
+        const monoChk = document.createElement('input');
+        monoChk.type = 'checkbox';
+        monoChk.checked = spec.mono;
+        monoChk.addEventListener('change', () => {
+          spec.mono = monoChk.checked;
+          state.rows[idx][1] = formatLogoSpec({ id: spec.id, height: spec.height, mono: spec.mono });
+          const imEl = thumb.querySelector('img');
+          if (imEl) imEl.classList.toggle('mono-preview', spec.mono);
           dataEditor.value = rowsToEditorText(state.rows);
           recompute();
           scheduleSave();
         });
-        fields.appendChild(inpName);
-        if (!focusTarget) focusTarget = inpName;
+        monoLbl.appendChild(monoChk);
+        monoLbl.appendChild(document.createTextNode('Putih'));
+
+        box.appendChild(thumb);
+        box.appendChild(btnUp);
+        box.appendChild(fname);
+        box.appendChild(sizeWrap);
+        box.appendChild(monoLbl);
+        item.appendChild(top);
+        item.appendChild(box);
+      } else {
+        const fields = document.createElement('div');
+        fields.className = 'row-fields' + (meta.fields !== 'both' ? ' single' : '');
+
+        if (meta.fields === 'both' || meta.fields === 'role') {
+          const inpRole = document.createElement('input');
+          inpRole.type = 'text';
+          inpRole.className = 'row-input';
+          inpRole.placeholder = meta.rolePh || 'Jabatan / Peran';
+          inpRole.value = String(role || '').replace(/\n/g, '\\n');
+          inpRole.addEventListener('input', () => {
+            state.rows[idx][1] = inpRole.value.replace(/\\n/g, '\n');
+            dataEditor.value = rowsToEditorText(state.rows);
+            recompute();
+            scheduleSave();
+          });
+          fields.appendChild(inpRole);
+          focusTarget = inpRole;
+        }
+
+        if (meta.fields === 'both' || meta.fields === 'name') {
+          const inpName = document.createElement('input');
+          inpName.type = 'text';
+          inpName.className = 'row-input';
+          inpName.placeholder = meta.namePh || 'Nama';
+          inpName.value = String(name || '').replace(/\n/g, '\\n');
+          inpName.addEventListener('input', () => {
+            state.rows[idx][2] = inpName.value.replace(/\\n/g, '\n');
+            dataEditor.value = rowsToEditorText(state.rows);
+            recompute();
+            scheduleSave();
+          });
+          fields.appendChild(inpName);
+          if (!focusTarget) focusTarget = inpName;
+        }
+
+        item.appendChild(top);
+        item.appendChild(fields);
       }
 
-      item.appendChild(top);
-      item.appendChild(fields);
       frag.appendChild(item);
 
       if (idx === focusIdx && focusTarget) {
@@ -447,6 +682,17 @@
           names.push(rawRows[i][2] || rawRows[i][1]);
         }
         cards.push({ kind: 'listCard', label: `Daftar (${names.length} nama)`, names });
+      } else if (type === 'Logo') {
+        const spec = parseLogoSpec(role, 200);
+        spec.label = name || 'Logo';
+        cards.push({ kind: 'logoCard', label: name || 'Logo', logos: [spec] });
+      } else if (type === 'Logo sejajar') {
+        const logos = [{ ...parseLogoSpec(role, 150), label: name || 'Logo' }];
+        while (i + 1 < rawRows.length && rawRows[i + 1][0] === 'Logo sejajar') {
+          i++;
+          logos.push({ ...parseLogoSpec(rawRows[i][1], 150), label: rawRows[i][2] || 'Logo' });
+        }
+        cards.push({ kind: 'logoCard', label: logos.length > 1 ? `Logo (${logos.length})` : (logos[0].label || 'Logo'), logos });
       } else {
         // Kartu MOE, Kartu tengah, Jabatan + nama, Dua kolom -> group consecutive same role
         const names = [name];
@@ -515,6 +761,15 @@
         blocks.push({ type, names });
       } else if (type === 'Teks tengah') {
         blocks.push({ type, text: name });
+      } else if (type === 'Logo') {
+        blocks.push({ type: 'Logo', logos: [{ ...parseLogoSpec(role, 140), label: name || 'Logo' }] });
+      } else if (type === 'Logo sejajar') {
+        const logos = [{ ...parseLogoSpec(role, 110), label: name || 'Logo' }];
+        while (i + 1 < raw.length && raw[i + 1][0] === 'Logo sejajar') {
+          i++;
+          logos.push({ ...parseLogoSpec(raw[i][1], 110), label: raw[i][2] || 'Logo' });
+        }
+        blocks.push({ type: 'Logo sejajar', logos });
       } else {
         blocks.push({ type, role, name });
       }
@@ -619,6 +874,14 @@
           items.push({ kind: 'centerText', text: lines[r], y });
           y += 44;
         }
+      } else if (b.type === 'Logo' || b.type === 'Logo sejajar') {
+        if (prevType === 'Judul seksi' || prevType === 'Sub-judul') y += 26;
+        else if (prevType === 'Logo' || prevType === 'Logo sejajar') y += 70;
+        else if (prevType !== null) y += 110;
+        const { boxes, maxH } = computeLogoRowBoxes(b.logos);
+        const centerY = y + maxH / 2;
+        items.push({ kind: 'logoRow', boxes, y: centerY });
+        y += maxH + 55;
       } else if (b.type === 'Judul film') {
         y += 780;
         const rawDist = y - H / 2;
@@ -753,6 +1016,11 @@
           y += rowH;
         }
       }
+    } else if (card.kind === 'logoCard') {
+      const { boxes } = computeLogoRowBoxes(card.logos || []);
+      for (const box of boxes) {
+        drawLogoBox(g, box, H / 2);
+      }
     } else {
       // roleCard (standard MOE card)
       const roleLead = Math.round(s.roleCard * 1.45);
@@ -849,6 +1117,10 @@
         g.fillStyle = state.colors.name;
         g.textAlign = 'center';
         g.fillText(it.text, W / 2, sy);
+      } else if (it.kind === 'logoRow') {
+        for (const box of it.boxes) {
+          drawLogoBox(g, box, sy);
+        }
       } else if (it.kind === 'titleEnd') {
         if (titleAlpha <= 0.001) continue;
         g.save();
@@ -1205,17 +1477,66 @@
         ? state.rows.filter(r => !isMoeRowType(r[0]))
         : [];
 
-    const moeCardsExport = state.moeCards.map(c => ({
-      kind: c.kind,
-      label: c.label,
-      lines: c.lines || null,
-      roleLines: c.roleLines || [],
-      names: c.names || [],
-      tStart: c.startFrame / state.fps,
-      tFadeInEnd: c.fadeInEndFrame / state.fps,
-      tHoldEnd: c.holdEndFrame / state.fps,
-      tEnd: c.endFrame / state.fps,
-    }));
+    const moeCardsExport = state.moeCards.map(c => {
+      let logoBoxes = null;
+      if (c.kind === 'logoCard') {
+        const { boxes } = computeLogoRowBoxes(c.logos || []);
+        logoBoxes = boxes.map(b => ({
+          id: b.spec.id || '',
+          label: b.spec.label || 'Logo',
+          mono: !!b.spec.mono,
+          x: b.x * S,
+          w: b.w * S,
+          h: b.h * S,
+        }));
+      }
+      return {
+        kind: c.kind,
+        label: c.label,
+        lines: c.lines || null,
+        roleLines: c.roleLines || [],
+        names: c.names || [],
+        logoBoxes,
+        tStart: c.startFrame / state.fps,
+        tFadeInEnd: c.fadeInEndFrame / state.fps,
+        tHoldEnd: c.holdEndFrame / state.fps,
+        tEnd: c.endFrame / state.fps,
+      };
+    });
+
+    // Precompute Roll logo rows with exact scaled boxes and collect referenced logo PNGs
+    const logoAssets = {};
+    const collectLogo = (id) => {
+      if (!id || logoAssets[id] || !state.logos[id]) return;
+      const entry = state.logos[id];
+      const b64 = logoToPngBase64(entry);
+      if (b64) {
+        logoAssets[id] = {
+          name: (entry.name || (id + '.png')).replace(/[^a-zA-Z0-9._-]/g, '_').replace(/\.[^.]+$/, '') + '.png',
+          w: entry.w || 400,
+          h: entry.h || 200,
+          b64,
+        };
+      }
+    };
+    moeCardsExport.forEach(c => {
+      if (c.logoBoxes) c.logoBoxes.forEach(b => collectLogo(b.id));
+    });
+    const rollLogoMeta = {};
+    rollRows.forEach((r, rIdx) => {
+      if (isLogoRowType(r[0])) {
+        const spec = parseLogoSpec(r[1], r[0] === 'Logo sejajar' ? 110 : 140);
+        collectLogo(spec.id);
+        const entry = spec.id ? state.logos[spec.id] : null;
+        rollLogoMeta[rIdx] = {
+          id: spec.id,
+          label: r[2] || 'Logo',
+          height: spec.height,
+          mono: spec.mono,
+          aspect: entry && entry.h ? (entry.w / entry.h) : 2.2,
+        };
+      }
+    });
 
     const tRollStart = state.rollStartFrame / state.fps;
     const totalDur = state.totalFrames / state.fps;
@@ -1245,6 +1566,68 @@
 
     var MOE_CARDS = ${JSON.stringify(moeCardsExport, null, 2)};
     var ROLL_DATA = ${JSON.stringify(rollRows, null, 2)};
+    var LOGO_ASSETS = ${JSON.stringify(logoAssets)};
+    var ROLL_LOGO_META = ${JSON.stringify(rollLogoMeta)};
+    var IMPORTED_LOGOS = {};
+
+    function decodeBase64ToBinary(b64) {
+        var chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        var out = [], i = 0, len = b64.length;
+        while (i < len) {
+            var c1 = chars.indexOf(b64.charAt(i++)), c2 = chars.indexOf(b64.charAt(i++));
+            var c3 = chars.indexOf(b64.charAt(i++)), c4 = chars.indexOf(b64.charAt(i++));
+            var n = (c1 << 18) | (c2 << 12) | ((c3 & 63) << 6) | (c4 & 63);
+            out.push(String.fromCharCode((n >> 16) & 255));
+            if (c3 !== -1 && b64.charAt(i - 2) !== "=") out.push(String.fromCharCode((n >> 8) & 255));
+            if (c4 !== -1 && b64.charAt(i - 1) !== "=") out.push(String.fromCharCode(n & 255));
+        }
+        return out.join("");
+    }
+
+    function getLogoFootage(logoId) {
+        if (!logoId || !LOGO_ASSETS[logoId]) return null;
+        if (IMPORTED_LOGOS[logoId] !== undefined) return IMPORTED_LOGOS[logoId];
+        try {
+            var asset = LOGO_ASSETS[logoId];
+            var dir = new Folder(Folder.temp.fsName + "/CreRoll_Assets");
+            if (!dir.exists) dir.create();
+            var f = new File(dir.fsName + "/" + logoId + "_" + asset.name);
+            f.encoding = "BINARY";
+            if (f.open("w")) {
+                f.write(decodeBase64ToBinary(asset.b64));
+                f.close();
+                var io = new ImportOptions(f);
+                var footage = app.project.importFile(io);
+                IMPORTED_LOGOS[logoId] = footage;
+                return footage;
+            }
+        } catch (e) {}
+        IMPORTED_LOGOS[logoId] = null;
+        return null;
+    }
+
+    function addLogoLayer(comp, parentLayer, layerName, logoId, x, y, targetW, targetH, mono) {
+        var footage = getLogoFootage(logoId);
+        var layer;
+        if (footage) {
+            layer = comp.layers.add(footage);
+            layer.name = layerName;
+            var sx = (targetW / Math.max(1, footage.width)) * 100;
+            var sy = (targetH / Math.max(1, footage.height)) * 100;
+            layer.property("Transform").property("Scale").setValue([sx, sy]);
+            if (mono) {
+                try {
+                    var fillFx = layer.property("Effects").addProperty("ADBE Fill");
+                    fillFx.property("ADBE Fill-0002").setValue([1, 1, 1, 1]);
+                } catch (e) {}
+            }
+        } else {
+            layer = comp.layers.addSolid([0.8, 0.71, 0.54], "PLACEHOLDER_" + layerName, Math.max(10, Math.round(targetW)), Math.max(10, Math.round(targetH)), 1.0, TOTAL_DUR);
+        }
+        layer.property("Transform").property("Position").setValue([x, y]);
+        if (parentLayer) layer.parent = parentLayer;
+        return layer;
+    }
 
     function addTextLayer(comp, parentLayer, layerName, textStr, x, y, opts) {
         var layer = comp.layers.addText(textStr);
@@ -1313,6 +1696,15 @@
                 var lines = [name];
                 while (i + 1 < raw.length && raw[i + 1][0] === "Teks tengah") { i++; lines.push(raw[i][2]); }
                 blocks.push({ type: "Teks tengah", lines: lines });
+            } else if (type === "Logo") {
+                blocks.push({ type: "Logo", logos: [ROLL_LOGO_META[i] || { id: "", label: name || "Logo", height: 140, mono: false, aspect: 2.2 }] });
+            } else if (type === "Logo sejajar") {
+                var logoList = [ROLL_LOGO_META[i] || { id: "", label: name || "Logo", height: 110, mono: false, aspect: 2.2 }];
+                while (i + 1 < raw.length && raw[i + 1][0] === "Logo sejajar") {
+                    i++;
+                    logoList.push(ROLL_LOGO_META[i] || { id: "", label: raw[i][2] || "Logo", height: 110, mono: false, aspect: 2.2 });
+                }
+                blocks.push({ type: "Logo sejajar", logos: logoList });
             } else {
                 blocks.push({ type: type, role: role, name: name });
             }
@@ -1374,6 +1766,12 @@
                     font: FONT_SERIF_REG, size: lSz, color: COL_NAME, tracking: 0, leading: lLead, align: ParagraphJustification.CENTER_JUSTIFY
                 });
                 applyMoeFade(ll, c);
+            } else if (c.kind === "logoCard" && c.logoBoxes) {
+                for (var lb = 0; lb < c.logoBoxes.length; lb++) {
+                    var bx = c.logoBoxes[lb];
+                    var lyr = addLogoLayer(comp, cardNull, tag + "_Logo" + (lb + 1), bx.id, bx.x, H / 2, bx.w, bx.h, bx.mono);
+                    applyMoeFade(lyr, c);
+                }
             } else {
                 var roleSz = ${state.sizes.roleCard * S};
                 var nameSz = ${state.sizes.nameCard * S};
@@ -1509,6 +1907,38 @@
                     font: FONT_SERIF_REG, size: ${state.sizes.nameText * S}, color: COL_NAME, leading: 44 * S, align: ParagraphJustification.CENTER_JUSTIFY
                 }));
                 y += joined.split("\\r").length * 44 * S;
+            } else if (b.type === "Logo" || b.type === "Logo sejajar") {
+                if (prevType === "Judul seksi" || prevType === "Sub-judul") y += 26 * S;
+                else if (prevType === "Logo" || prevType === "Logo sejajar") y += 70 * S;
+                else if (prevType !== null) y += 110 * S;
+                var gapL = 72 * S, rawW = 0, rawBoxes = [];
+                for (var li = 0; li < b.logos.length; li++) {
+                    var lg = b.logos[li];
+                    var lh = (lg.height || 140) * S;
+                    var lw = Math.round(lh * (lg.aspect || 2.2));
+                    rawBoxes.push({ lg: lg, w: lw, h: lh });
+                    rawW += lw;
+                }
+                rawW += gapL * Math.max(0, rawBoxes.length - 1);
+                var maxRowW = 1520 * S;
+                var fScale = rawW > maxRowW ? (maxRowW / rawW) : 1;
+                var sGap = gapL * fScale;
+                var finW = 0, maxLH = 60 * S;
+                for (var li2 = 0; li2 < rawBoxes.length; li2++) {
+                    rawBoxes[li2].w = Math.round(rawBoxes[li2].w * fScale);
+                    rawBoxes[li2].h = Math.round(rawBoxes[li2].h * fScale);
+                    finW += rawBoxes[li2].w;
+                    if (rawBoxes[li2].h > maxLH) maxLH = rawBoxes[li2].h;
+                }
+                finW += sGap * Math.max(0, rawBoxes.length - 1);
+                var lcx = W / 2 - finW / 2;
+                var lcy = y + maxLH / 2;
+                for (var li3 = 0; li3 < rawBoxes.length; li3++) {
+                    var rb = rawBoxes[li3];
+                    rollLayers.push(addLogoLayer(comp, ctrl, "Logo_" + (rb.lg.label || idx) + "_" + (li3 + 1), rb.lg.id, lcx + rb.w / 2, lcy, rb.w, rb.h, rb.lg.mono));
+                    lcx += rb.w + sGap;
+                }
+                y += maxLH + 55 * S;
             } else if (b.type === "Judul film") {
                 y += 780 * S;
                 var rawDist = y - H / 2;
@@ -1707,7 +2137,12 @@
   function addRowQuick(forcedType) {
     const lastType = state.rows.length ? state.rows[state.rows.length - 1][0] : (state.mode === 'moe' ? 'Kartu MOE' : 'Dua kolom');
     const type = forcedType || lastType;
-    state.rows.push([type, '', '']);
+    if (isLogoRowType(type)) {
+      const defH = type === 'Logo sejajar' ? 110 : (state.mode === 'moe' ? 200 : 140);
+      state.rows.push([type, formatLogoSpec({ id: '', height: defH, mono: false }), '']);
+    } else {
+      state.rows.push([type, '', '']);
+    }
     dataEditor.value = rowsToEditorText(state.rows);
     renderVisualRows(state.rows.length - 1);
     recompute();
@@ -1716,6 +2151,34 @@
   $('btnAddRow').addEventListener('click', () => addRowQuick());
   $('btnAddSection').addEventListener('click', () => addRowQuick('Judul seksi'));
   $('btnAddMoeCard').addEventListener('click', () => addRowQuick('Kartu MOE'));
+  $('btnAddLogo').addEventListener('click', () => {
+    addRowQuick('Logo');
+    state.pendingLogoRowIdx = state.rows.length - 1;
+    logoFileInput.click();
+  });
+
+  logoFileInput.addEventListener('change', e => {
+    const file = e.target.files[0];
+    const idx = state.pendingLogoRowIdx;
+    e.target.value = '';
+    if (!file || idx < 0 || idx >= state.rows.length) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const id = 'logo_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
+      const defH = state.rows[idx][0] === 'Logo sejajar' ? 110 : (state.mode === 'moe' ? 200 : 140);
+      const spec = parseLogoSpec(state.rows[idx][1], defH);
+      spec.id = id;
+      state.rows[idx][1] = formatLogoSpec(spec);
+      state.rows[idx][2] = file.name;
+      dataEditor.value = rowsToEditorText(state.rows);
+      registerLogo(id, file.name, reader.result, () => {
+        renderVisualRows();
+        recompute();
+        scheduleSave();
+      });
+    };
+    reader.readAsDataURL(file);
+  });
 
   document.querySelectorAll('.tab').forEach(btn => {
     btn.addEventListener('click', () => {
