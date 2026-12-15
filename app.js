@@ -20,12 +20,12 @@
 
   function getFormatOrder(mode) {
     if (mode === 'moe') {
-      return ['Kartu MOE', 'Judul film', 'Teks tengah', 'Judul seksi', 'Daftar nama', 'Kartu tengah', 'Jabatan + nama', 'Dua kolom', 'Sub-judul'];
+      return ['Kartu MOE', 'Judul film', 'Teks tengah', 'Judul seksi', 'Daftar nama'];
     }
     if (mode === 'both') {
       return ['Kartu MOE', 'Judul seksi', 'Dua kolom', 'Kartu tengah', 'Sub-judul', 'Jabatan + nama', 'Daftar nama', 'Teks tengah', 'Judul film'];
     }
-    return ['Dua kolom', 'Judul seksi', 'Sub-judul', 'Kartu tengah', 'Jabatan + nama', 'Daftar nama', 'Teks tengah', 'Judul film', 'Kartu MOE'];
+    return ['Dua kolom', 'Judul seksi', 'Sub-judul', 'Kartu tengah', 'Jabatan + nama', 'Daftar nama', 'Teks tengah', 'Judul film'];
   }
 
   // ---- State ----
