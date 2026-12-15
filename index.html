@@ -40,24 +40,45 @@
     <!-- TAB 1: DATA -->
     <section class="tab-panel active" id="tab-data">
       <div class="panel-toolbar">
-        <label class="btn btn-small btn-secondary file-btn">
-          Import CSV / TSV
-          <input type="file" id="fileInput" accept=".csv,.tsv,.txt" hidden>
-        </label>
-        <button id="btnExportCSV" class="btn btn-small btn-ghost">Simpan CSV</button>
-        <button id="btnResetDefault" class="btn btn-small btn-ghost">Reset Contoh</button>
+        <div class="view-switch" role="tablist" aria-label="Tampilan Editor">
+          <button class="view-btn active" data-view="visual" title="Edit per baris dengan dropdown format">Visual</button>
+          <button class="view-btn" data-view="text" title="Edit teks langsung / paste massal dari Excel & Sheets">Teks / Paste</button>
+        </div>
+        <div class="toolbar-right">
+          <label class="btn btn-small btn-secondary file-btn">
+            Import CSV
+            <input type="file" id="fileInput" accept=".csv,.tsv,.txt" hidden>
+          </label>
+          <button id="btnExportCSV" class="btn btn-small btn-ghost">CSV</button>
+          <button id="btnResetDefault" class="btn btn-small btn-ghost">Reset</button>
+        </div>
       </div>
-      <p class="hint" id="dataHint">
-        Format per baris (pisahkan dengan <code>Tab</code> atau <code>|</code>):<br>
-        <code>Format Tampil | Jabatan / Peran | Nama</code><br>
-        Format Roll: <b>Kartu tengah</b>, <b>Judul seksi</b>, <b>Sub-judul</b>, <b>Jabatan + nama</b>, <b>Dua kolom</b>, <b>Daftar nama</b>, <b>Teks tengah</b>, <b>Judul film</b>.<br>
-        Format MOE: <b>Kartu MOE</b> (jabatan sama otomatis digabung 1 kartu), <b>Judul film</b>, <b>Teks tengah</b>.<br>
-        Gunakan <code>\n</code> untuk ganti baris.
-      </p>
-      <textarea id="dataEditor" spellcheck="false"></textarea>
+
+      <!-- Visual Row Editor -->
+      <div id="visualEditorWrap" class="visual-editor-wrap">
+        <div id="visualRows" class="visual-rows"></div>
+        <div class="visual-add-bar">
+          <button id="btnAddRow" class="btn btn-small btn-gold">+ Tambah Baris</button>
+          <button id="btnAddSection" class="btn btn-small btn-secondary">+ Judul Seksi</button>
+          <button id="btnAddMoeCard" class="btn btn-small btn-secondary hidden">+ Kartu MOE</button>
+        </div>
+      </div>
+
+      <!-- Raw Text / Bulk Paste Editor -->
+      <div id="textEditorWrap" class="text-editor-wrap hidden">
+        <p class="hint" id="dataHint">
+          Format per baris (pisahkan dengan <code>Tab</code> atau <code>|</code>):<br>
+          <code>Format Tampil | Jabatan / Peran | Nama</code><br>
+          Roll: <b>Kartu tengah</b>, <b>Judul seksi</b>, <b>Sub-judul</b>, <b>Jabatan + nama</b>, <b>Dua kolom</b>, <b>Daftar nama</b>, <b>Teks tengah</b>, <b>Judul film</b>.<br>
+          MOE: <b>Kartu MOE</b> (jabatan sama otomatis digabung 1 kartu), <b>Judul film</b>, <b>Teks tengah</b>.<br>
+          Gunakan <code>\n</code> untuk ganti baris.
+        </p>
+        <textarea id="dataEditor" spellcheck="false"></textarea>
+      </div>
+
       <div class="data-status">
         <span id="rowCount">0 baris</span>
-        <span class="muted">Edit langsung → preview update otomatis</span>
+        <span class="muted" id="saveStatus">Tersimpan otomatis</span>
       </div>
     </section>
 

@@ -4,9 +4,34 @@
   const cv = document.getElementById('previewCanvas');
   const ctx = cv.getContext('2d');
 
+  const STORAGE_KEY = 'creroll_state_v2';
+
+  const FORMAT_META = {
+    'Kartu MOE':      { fields: 'both', rolePh: 'Jabatan / Peran (mis. Sutradara)', namePh: 'Nama', accent: 'accent-card' },
+    'Kartu tengah':   { fields: 'both', rolePh: 'Jabatan / Peran', namePh: 'Nama', accent: 'accent-card' },
+    'Judul seksi':    { fields: 'role', rolePh: 'Judul seksi (mis. Pemeran Utama)', accent: 'accent-section' },
+    'Sub-judul':      { fields: 'role', rolePh: 'Sub-judul (mis. Nama Studio)', accent: 'accent-section' },
+    'Jabatan + nama': { fields: 'both', rolePh: 'Jabatan (pakai \\n untuk baris baru)', namePh: 'Nama' },
+    'Dua kolom':      { fields: 'both', rolePh: 'Jabatan / Peran', namePh: 'Nama' },
+    'Daftar nama':    { fields: 'name', namePh: 'Nama / Organisasi' },
+    'Teks tengah':    { fields: 'name', namePh: 'Teks tengah (pakai \\n untuk baris baru)' },
+    'Judul film':     { fields: 'role', rolePh: 'Judul Film', accent: 'accent-title' },
+  };
+
+  function getFormatOrder(mode) {
+    if (mode === 'moe') {
+      return ['Kartu MOE', 'Judul film', 'Teks tengah', 'Judul seksi', 'Daftar nama', 'Kartu tengah', 'Jabatan + nama', 'Dua kolom', 'Sub-judul'];
+    }
+    if (mode === 'both') {
+      return ['Kartu MOE', 'Judul seksi', 'Dua kolom', 'Kartu tengah', 'Sub-judul', 'Jabatan + nama', 'Daftar nama', 'Teks tengah', 'Judul film'];
+    }
+    return ['Dua kolom', 'Judul seksi', 'Sub-judul', 'Kartu tengah', 'Jabatan + nama', 'Daftar nama', 'Teks tengah', 'Judul film', 'Kartu MOE'];
+  }
+
   // ---- State ----
   const state = {
     mode: 'roll', // 'roll' | 'moe' | 'both'
+    editorView: 'visual', // 'visual' | 'text'
     rows: [],
     modeTextCache: {
       roll: null,
@@ -69,10 +94,256 @@
   // ---- DOM refs ----
   const $ = id => document.getElementById(id);
   const dataEditor = $('dataEditor');
+  const visualRowsEl = $('visualRows');
+  const saveStatusEl = $('saveStatus');
   const scrubber = $('scrubber');
   const timecodeEl = $('timecode');
   const btnPlay = $('btnPlay');
   const sectionJump = $('sectionJump');
+
+  // ---- Persistence (localStorage Auto-Save) ----
+  let saveTimer = null;
+  function scheduleSave() {
+    if (saveStatusEl) saveStatusEl.textContent = 'Menyimpan...';
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      try {
+        state.modeTextCache[state.mode] = rowsToEditorText(state.rows);
+        const payload = {
+          mode: state.mode,
+          editorView: state.editorView,
+          modeTextCache: state.modeTextCache,
+          fps: state.fps,
+          pxPerFrame: state.pxPerFrame,
+          exportScale: state.exportScale,
+          holdEnd: state.holdEnd,
+          fadeEnd: state.fadeEnd,
+          moe: state.moe,
+          colors: state.colors,
+          fonts: state.fonts,
+          sizes: state.sizes,
+          transparentPng: state.transparentPng,
+        };
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+        if (saveStatusEl) saveStatusEl.textContent = 'Tersimpan otomatis';
+      } catch (e) {
+        if (saveStatusEl) saveStatusEl.textContent = 'Auto-save nonaktif';
+      }
+    }, 300);
+  }
+
+  function loadSavedState() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return false;
+      const d = JSON.parse(raw);
+      if (d.mode && ['roll', 'moe', 'both'].includes(d.mode)) state.mode = d.mode;
+      if (d.editorView && ['visual', 'text'].includes(d.editorView)) state.editorView = d.editorView;
+      if (d.modeTextCache && typeof d.modeTextCache === 'object') {
+        state.modeTextCache = {
+          roll: d.modeTextCache.roll ?? null,
+          moe: d.modeTextCache.moe ?? null,
+          both: d.modeTextCache.both ?? null,
+        };
+      }
+      if (typeof d.fps === 'number') state.fps = d.fps;
+      if (typeof d.pxPerFrame === 'number') state.pxPerFrame = d.pxPerFrame;
+      if (typeof d.exportScale === 'number') state.exportScale = d.exportScale;
+      if (typeof d.holdEnd === 'number') state.holdEnd = d.holdEnd;
+      if (typeof d.fadeEnd === 'number') state.fadeEnd = d.fadeEnd;
+      if (d.moe) Object.assign(state.moe, d.moe);
+      if (d.colors) Object.assign(state.colors, d.colors);
+      if (d.fonts) Object.assign(state.fonts, d.fonts);
+      if (d.sizes) Object.assign(state.sizes, d.sizes);
+      if (typeof d.transparentPng === 'boolean') state.transparentPng = d.transparentPng;
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function syncControlsFromState() {
+    $('colBg').value = state.colors.bg; $('colBgHex').value = state.colors.bg.toUpperCase();
+    $('colSection').value = state.colors.section; $('colSectionHex').value = state.colors.section.toUpperCase();
+    $('colMuted').value = state.colors.muted; $('colMutedHex').value = state.colors.muted.toUpperCase();
+    $('colName').value = state.colors.name; $('colNameHex').value = state.colors.name.toUpperCase();
+    $('fontSans').value = state.fonts.sans;
+    $('fontSerif').value = state.fonts.serif;
+    $('sizeSection').value = state.sizes.section; $('valSizeSection').textContent = `${state.sizes.section} px`;
+    $('sizeRole').value = state.sizes.roleCol; $('valSizeRole').textContent = `${state.sizes.roleCol} px`;
+    $('sizeName').value = state.sizes.nameCol; $('valSizeName').textContent = `${state.sizes.nameCol} px`;
+    $('sizeCard').value = state.sizes.nameCard; $('valSizeCard').textContent = `${state.sizes.nameCard} px`;
+    $('sizeTitle').value = state.sizes.titleEnd; $('valSizeTitle').textContent = `${state.sizes.titleEnd} px`;
+    $('gapCenter').value = state.sizes.gapCenter; $('valGapCenter').textContent = `${state.sizes.gapCenter} px`;
+    $('exportRes').value = String(state.exportScale);
+    $('videoFps').value = String(state.fps);
+    $('pxPerFrame').value = state.pxPerFrame;
+    $('holdEnd').value = state.holdEnd; $('valHoldEnd').textContent = `${state.holdEnd} detik`;
+    $('fadeEnd').value = state.fadeEnd; $('valFadeEnd').textContent = `${state.fadeEnd} detik`;
+    $('moeFadeIn').value = state.moe.fadeIn; $('valMoeFadeIn').textContent = `${state.moe.fadeIn} detik`;
+    $('moeHold').value = state.moe.hold; $('valMoeHold').textContent = `${state.moe.hold} detik`;
+    $('moeFadeOut').value = state.moe.fadeOut; $('valMoeFadeOut').textContent = `${state.moe.fadeOut} detik`;
+    $('moeGap').value = state.moe.gap; $('valMoeGap').textContent = `${state.moe.gap} detik`;
+    $('moeToRollGap').value = state.moe.toRollGap; $('valMoeToRollGap').textContent = `${state.moe.toRollGap} detik`;
+    $('moeAnim').value = state.moe.anim;
+    $('chkTransparentPng').checked = state.transparentPng;
+  }
+
+  // ---- Visual Row Editor ----
+  function syncEditorViewUI() {
+    const isVisual = state.editorView === 'visual';
+    document.querySelectorAll('.view-btn').forEach(b => b.classList.toggle('active', b.dataset.view === state.editorView));
+    $('visualEditorWrap').classList.toggle('hidden', !isVisual);
+    $('textEditorWrap').classList.toggle('hidden', isVisual);
+  }
+
+  function renderVisualRows(focusIdx = -1) {
+    if (!visualRowsEl) return;
+    visualRowsEl.innerHTML = '';
+    const order = getFormatOrder(state.mode);
+    const frag = document.createDocumentFragment();
+
+    state.rows.forEach((row, idx) => {
+      const [type, role, name] = row;
+      const meta = FORMAT_META[type] || { fields: 'both', rolePh: 'Jabatan / Peran', namePh: 'Nama' };
+
+      const item = document.createElement('div');
+      item.className = 'row-item' + (meta.accent ? ' ' + meta.accent : '');
+
+      const top = document.createElement('div');
+      top.className = 'row-top';
+
+      const num = document.createElement('span');
+      num.className = 'row-num';
+      num.textContent = String(idx + 1);
+
+      const sel = document.createElement('select');
+      sel.className = 'row-type';
+      const opts = order.includes(type) ? order : [type, ...order];
+      opts.forEach(fmt => {
+        const o = document.createElement('option');
+        o.value = fmt;
+        o.textContent = fmt;
+        if (fmt === type) o.selected = true;
+        sel.appendChild(o);
+      });
+      sel.addEventListener('change', () => {
+        const prevMeta = FORMAT_META[state.rows[idx][0]] || { fields: 'both' };
+        const nextType = sel.value;
+        const nextMeta = FORMAT_META[nextType] || { fields: 'both' };
+        let rVal = state.rows[idx][1] || '';
+        let nVal = state.rows[idx][2] || '';
+        if (nextMeta.fields === 'role' && !rVal && nVal) { rVal = nVal; nVal = ''; }
+        else if (nextMeta.fields === 'name' && !nVal && rVal) { nVal = rVal; rVal = ''; }
+        else if (prevMeta.fields === 'role' && nextMeta.fields === 'name' && !nVal) { nVal = rVal; rVal = ''; }
+        state.rows[idx] = [nextType, rVal, nVal];
+        dataEditor.value = rowsToEditorText(state.rows);
+        renderVisualRows();
+        recompute();
+        scheduleSave();
+      });
+
+      const acts = document.createElement('div');
+      acts.className = 'row-actions';
+
+      const mkAct = (label, title, cls, onClick) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'row-act' + (cls ? ' ' + cls : '');
+        b.textContent = label;
+        b.title = title;
+        b.addEventListener('click', onClick);
+        return b;
+      };
+
+      acts.appendChild(mkAct('↑', 'Pindah ke atas', '', () => {
+        if (idx === 0) return;
+        [state.rows[idx - 1], state.rows[idx]] = [state.rows[idx], state.rows[idx - 1]];
+        dataEditor.value = rowsToEditorText(state.rows);
+        renderVisualRows(idx - 1);
+        recompute();
+        scheduleSave();
+      }));
+      acts.appendChild(mkAct('↓', 'Pindah ke bawah', '', () => {
+        if (idx >= state.rows.length - 1) return;
+        [state.rows[idx], state.rows[idx + 1]] = [state.rows[idx + 1], state.rows[idx]];
+        dataEditor.value = rowsToEditorText(state.rows);
+        renderVisualRows(idx + 1);
+        recompute();
+        scheduleSave();
+      }));
+      acts.appendChild(mkAct('+', 'Sisipkan baris di bawah', '', () => {
+        const inheritType = state.rows[idx][0];
+        const inheritRole = (inheritType === 'Kartu MOE' || inheritType === 'Kartu tengah' || inheritType === 'Dua kolom')
+          ? '' : '';
+        state.rows.splice(idx + 1, 0, [inheritType, inheritRole, '']);
+        dataEditor.value = rowsToEditorText(state.rows);
+        renderVisualRows(idx + 1);
+        recompute();
+        scheduleSave();
+      }));
+      acts.appendChild(mkAct('×', 'Hapus baris', 'del', () => {
+        state.rows.splice(idx, 1);
+        dataEditor.value = rowsToEditorText(state.rows);
+        renderVisualRows();
+        recompute();
+        scheduleSave();
+      }));
+
+      top.appendChild(num);
+      top.appendChild(sel);
+      top.appendChild(acts);
+
+      const fields = document.createElement('div');
+      fields.className = 'row-fields' + (meta.fields !== 'both' ? ' single' : '');
+
+      let focusTarget = null;
+      if (meta.fields === 'both' || meta.fields === 'role') {
+        const inpRole = document.createElement('input');
+        inpRole.type = 'text';
+        inpRole.className = 'row-input';
+        inpRole.placeholder = meta.rolePh || 'Jabatan / Peran';
+        inpRole.value = String(role || '').replace(/\n/g, '\\n');
+        inpRole.addEventListener('input', () => {
+          state.rows[idx][1] = inpRole.value.replace(/\\n/g, '\n');
+          dataEditor.value = rowsToEditorText(state.rows);
+          recompute();
+          scheduleSave();
+        });
+        fields.appendChild(inpRole);
+        focusTarget = inpRole;
+      }
+
+      if (meta.fields === 'both' || meta.fields === 'name') {
+        const inpName = document.createElement('input');
+        inpName.type = 'text';
+        inpName.className = 'row-input';
+        inpName.placeholder = meta.namePh || 'Nama';
+        inpName.value = String(name || '').replace(/\n/g, '\\n');
+        inpName.addEventListener('input', () => {
+          state.rows[idx][2] = inpName.value.replace(/\\n/g, '\n');
+          dataEditor.value = rowsToEditorText(state.rows);
+          recompute();
+          scheduleSave();
+        });
+        fields.appendChild(inpName);
+        if (!focusTarget) focusTarget = inpName;
+      }
+
+      item.appendChild(top);
+      item.appendChild(fields);
+      frag.appendChild(item);
+
+      if (idx === focusIdx && focusTarget) {
+        requestAnimationFrame(() => {
+          item.scrollIntoView({ block: 'nearest' });
+          focusTarget.focus();
+        });
+      }
+    });
+
+    visualRowsEl.appendChild(frag);
+  }
 
   // ---- Helpers ----
   function getDefaultRowsForMode(mode) {
@@ -717,6 +988,8 @@
     $('badgeMode').textContent = isMoe ? 'Mode: MOE (Main on End)' : isBoth ? 'Mode: MOE + Roll' : 'Mode: Credit Roll';
     $('lblJump').textContent = isMoe ? 'Lompat ke Kartu:' : isBoth ? 'Lompat ke Kartu / Seksi:' : 'Lompat ke Seksi:';
     $('btnExportPNG').textContent = isMoe ? 'Export PNG Cards' : isBoth ? 'Export PNG (MOE + Roll)' : 'Export PNG Slices';
+    $('btnAddMoeCard').classList.toggle('hidden', !isMoe && !isBoth);
+    $('btnAddSection').classList.toggle('hidden', isMoe);
   }
 
   function recompute() {
@@ -848,6 +1121,7 @@
     }
 
     recompute();
+    renderVisualRows();
     // Jump to a live preview frame so canvas isn't blank
     if (newMode === 'moe' || (newMode === 'both' && state.moeCards.length)) {
       const c0 = state.moeCards[0];
@@ -856,6 +1130,7 @@
       state.currentFrame = Math.min(state.scrollFrames, state.fps * 5);
     }
     updateFrameUI();
+    scheduleSave();
   }
 
   // ---- Playback Loop ----
@@ -1417,6 +1692,31 @@
     btn.addEventListener('click', () => switchMode(btn.dataset.mode));
   });
 
+  document.querySelectorAll('.view-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const nextView = btn.dataset.view;
+      if (nextView === state.editorView) return;
+      state.editorView = nextView;
+      syncEditorViewUI();
+      if (nextView === 'visual') renderVisualRows();
+      else dataEditor.value = rowsToEditorText(state.rows);
+      scheduleSave();
+    });
+  });
+
+  function addRowQuick(forcedType) {
+    const lastType = state.rows.length ? state.rows[state.rows.length - 1][0] : (state.mode === 'moe' ? 'Kartu MOE' : 'Dua kolom');
+    const type = forcedType || lastType;
+    state.rows.push([type, '', '']);
+    dataEditor.value = rowsToEditorText(state.rows);
+    renderVisualRows(state.rows.length - 1);
+    recompute();
+    scheduleSave();
+  }
+  $('btnAddRow').addEventListener('click', () => addRowQuick());
+  $('btnAddSection').addEventListener('click', () => addRowQuick('Judul seksi'));
+  $('btnAddMoeCard').addEventListener('click', () => addRowQuick('Kartu MOE'));
+
   document.querySelectorAll('.tab').forEach(btn => {
     btn.addEventListener('click', () => {
       document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
@@ -1429,6 +1729,7 @@
   dataEditor.addEventListener('input', () => {
     state.rows = parseEditorText(dataEditor.value);
     recompute();
+    scheduleSave();
   });
 
   $('fileInput').addEventListener('change', async e => {
@@ -1437,8 +1738,10 @@
     const text = await file.text();
     state.rows = parseEditorText(text);
     dataEditor.value = rowsToEditorText(state.rows);
+    renderVisualRows();
     state.currentFrame = 0;
     recompute();
+    scheduleSave();
     e.target.value = '';
   });
 
@@ -1456,16 +1759,18 @@
     state.rows = getDefaultRowsForMode(state.mode);
     dataEditor.value = rowsToEditorText(state.rows);
     state.modeTextCache[state.mode] = dataEditor.value;
+    renderVisualRows();
     state.currentFrame = 0;
     recompute();
+    scheduleSave();
   });
 
   function bindColor(pickerId, hexId, key) {
     const p = $(pickerId), h = $(hexId);
-    p.addEventListener('input', () => { h.value = p.value.toUpperCase(); state.colors[key] = p.value; renderFrame(state.currentFrame); });
+    p.addEventListener('input', () => { h.value = p.value.toUpperCase(); state.colors[key] = p.value; renderFrame(state.currentFrame); scheduleSave(); });
     h.addEventListener('input', () => {
       if (/^#[0-9A-Fa-f]{6}$/.test(h.value)) {
-        p.value = h.value; state.colors[key] = h.value; renderFrame(state.currentFrame);
+        p.value = h.value; state.colors[key] = h.value; renderFrame(state.currentFrame); scheduleSave();
       }
     });
   }
@@ -1474,8 +1779,8 @@
   bindColor('colMuted', 'colMutedHex', 'muted');
   bindColor('colName', 'colNameHex', 'name');
 
-  $('fontSans').addEventListener('change', e => { state.fonts.sans = e.target.value; renderFrame(state.currentFrame); });
-  $('fontSerif').addEventListener('change', e => { state.fonts.serif = e.target.value; renderFrame(state.currentFrame); });
+  $('fontSans').addEventListener('change', e => { state.fonts.sans = e.target.value; renderFrame(state.currentFrame); scheduleSave(); });
+  $('fontSerif').addEventListener('change', e => { state.fonts.serif = e.target.value; renderFrame(state.currentFrame); scheduleSave(); });
 
   function bindSlider(id, labelId, suffix, onVal) {
     const el = $(id), lbl = $(labelId);
@@ -1484,6 +1789,7 @@
       if (lbl) lbl.textContent = `${v}${suffix}`;
       onVal(v);
       recompute();
+      scheduleSave();
     });
   }
   bindSlider('sizeSection', 'valSizeSection', ' px', v => { state.sizes.section = v; state.sizes.subhead = Math.round(v * 0.8); });
@@ -1502,11 +1808,11 @@
   bindSlider('moeFadeOut', 'valMoeFadeOut', ' detik', v => { state.moe.fadeOut = v; });
   bindSlider('moeGap', 'valMoeGap', ' detik', v => { state.moe.gap = v; });
   bindSlider('moeToRollGap', 'valMoeToRollGap', ' detik', v => { state.moe.toRollGap = v; });
-  $('moeAnim').addEventListener('change', e => { state.moe.anim = e.target.value; renderFrame(state.currentFrame); });
+  $('moeAnim').addEventListener('change', e => { state.moe.anim = e.target.value; renderFrame(state.currentFrame); scheduleSave(); });
 
-  $('exportRes').addEventListener('change', e => { state.exportScale = parseInt(e.target.value, 10); recompute(); });
-  $('videoFps').addEventListener('change', e => { state.fps = parseInt(e.target.value, 10); recompute(); });
-  $('chkTransparentPng').addEventListener('change', e => { state.transparentPng = e.target.checked; });
+  $('exportRes').addEventListener('change', e => { state.exportScale = parseInt(e.target.value, 10); recompute(); scheduleSave(); });
+  $('videoFps').addEventListener('change', e => { state.fps = parseInt(e.target.value, 10); recompute(); scheduleSave(); });
+  $('chkTransparentPng').addEventListener('change', e => { state.transparentPng = e.target.checked; scheduleSave(); });
   $('chkSafeGuides').addEventListener('change', e => { state.safeGuides = e.target.checked; renderFrame(state.currentFrame); });
   $('chkCenterLine').addEventListener('change', e => { state.centerLine = e.target.checked; renderFrame(state.currentFrame); });
 
@@ -1522,7 +1828,7 @@
   });
 
   window.addEventListener('keydown', e => {
-    if (e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT') return;
+    if (e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
     if (e.code === 'Space') { e.preventDefault(); setPlaying(!state.playing); }
     else if (e.code === 'ArrowLeft') { e.preventDefault(); setPlaying(false); state.currentFrame = Math.max(0, state.currentFrame - 1); updateFrameUI(); }
     else if (e.code === 'ArrowRight') { e.preventDefault(); setPlaying(false); state.currentFrame = Math.min(state.totalFrames, state.currentFrame + 1); updateFrameUI(); }
@@ -1541,10 +1847,26 @@
       document.fonts.load('700 110px "Crimson Text"'),
     ]).catch(() => {});
 
-    state.rows = getDefaultRowsForMode(state.mode);
-    dataEditor.value = rowsToEditorText(state.rows);
+    const restored = loadSavedState();
+    syncControlsFromState();
+    syncEditorViewUI();
+
+    if (restored && state.modeTextCache[state.mode] !== null) {
+      dataEditor.value = state.modeTextCache[state.mode];
+      state.rows = parseEditorText(dataEditor.value);
+    } else {
+      state.rows = getDefaultRowsForMode(state.mode);
+      dataEditor.value = rowsToEditorText(state.rows);
+    }
+
+    renderVisualRows();
     recompute();
-    state.currentFrame = Math.min(state.scrollFrames, state.fps * 5);
+    if (state.mode === 'moe' || (state.mode === 'both' && state.moeCards.length)) {
+      const c0 = state.moeCards[0];
+      state.currentFrame = c0 ? Math.round((c0.fadeInEndFrame + c0.holdEndFrame) / 2) : 0;
+    } else {
+      state.currentFrame = Math.min(state.scrollFrames, state.fps * 5);
+    }
     updateFrameUI();
   }
 
