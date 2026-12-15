@@ -527,6 +527,7 @@
         box.appendChild(monoLbl);
         item.appendChild(top);
         item.appendChild(box);
+        focusTarget = btnUp;
       } else {
         const fields = document.createElement('div');
         fields.className = 'row-fields' + (meta.fields !== 'both' ? ' single' : '');
@@ -569,10 +570,10 @@
 
       frag.appendChild(item);
 
-      if (idx === focusIdx && focusTarget) {
+      if (idx === focusIdx) {
         requestAnimationFrame(() => {
-          item.scrollIntoView({ block: 'nearest' });
-          focusTarget.focus();
+          item.scrollIntoView({ block: 'center' });
+          if (focusTarget) focusTarget.focus();
         });
       }
     });
@@ -2134,26 +2135,64 @@
     });
   });
 
+  function jumpToLogoId(logoId) {
+    if (!logoId) return;
+    // Check MOE cards first
+    for (let i = 0; i < state.moeCards.length; i++) {
+      const c = state.moeCards[i];
+      if (c.kind === 'logoCard' && c.logos && c.logos.some(l => l.id === logoId)) {
+        state.currentFrame = Math.round((c.fadeInEndFrame + c.holdEndFrame) / 2);
+        updateFrameUI();
+        return;
+      }
+    }
+    // Check Roll layout items
+    for (let i = 0; i < state.layout.items.length; i++) {
+      const it = state.layout.items[i];
+      if (it.kind === 'logoRow' && it.boxes && it.boxes.some(b => b.spec && b.spec.id === logoId)) {
+        const localF = Math.max(0, Math.min(state.scrollFrames, Math.round((it.y - H / 2) / state.pxPerFrame)));
+        state.currentFrame = state.rollStartFrame + localF;
+        updateFrameUI();
+        return;
+      }
+    }
+  }
+
   function addRowQuick(forcedType) {
     const lastType = state.rows.length ? state.rows[state.rows.length - 1][0] : (state.mode === 'moe' ? 'Kartu MOE' : 'Dua kolom');
     const type = forcedType || lastType;
+    let newRow;
     if (isLogoRowType(type)) {
       const defH = type === 'Logo sejajar' ? 110 : (state.mode === 'moe' ? 200 : 140);
-      state.rows.push([type, formatLogoSpec({ id: '', height: defH, mono: false }), '']);
+      newRow = [type, formatLogoSpec({ id: '', height: defH, mono: false }), ''];
     } else {
-      state.rows.push([type, '', '']);
+      newRow = [type, '', ''];
     }
+
+    // In Roll / MOE+Roll mode, insert before closing "Judul film" so new items scroll through screen
+    let insertIdx = state.rows.length;
+    if (
+      state.mode !== 'moe' &&
+      type !== 'Judul film' &&
+      state.rows.length > 0 &&
+      state.rows[state.rows.length - 1][0] === 'Judul film'
+    ) {
+      insertIdx = state.rows.length - 1;
+    }
+
+    state.rows.splice(insertIdx, 0, newRow);
     dataEditor.value = rowsToEditorText(state.rows);
-    renderVisualRows(state.rows.length - 1);
+    renderVisualRows(insertIdx);
     recompute();
     scheduleSave();
+    return insertIdx;
   }
   $('btnAddRow').addEventListener('click', () => addRowQuick());
   $('btnAddSection').addEventListener('click', () => addRowQuick('Judul seksi'));
   $('btnAddMoeCard').addEventListener('click', () => addRowQuick('Kartu MOE'));
   $('btnAddLogo').addEventListener('click', () => {
-    addRowQuick('Logo');
-    state.pendingLogoRowIdx = state.rows.length - 1;
+    const idx = addRowQuick('Logo');
+    state.pendingLogoRowIdx = idx;
     logoFileInput.click();
   });
 
@@ -2172,8 +2211,9 @@
       state.rows[idx][2] = file.name;
       dataEditor.value = rowsToEditorText(state.rows);
       registerLogo(id, file.name, reader.result, () => {
-        renderVisualRows();
+        renderVisualRows(idx);
         recompute();
+        jumpToLogoId(id);
         scheduleSave();
       });
     };
